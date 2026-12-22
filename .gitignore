@@ -39,3 +39,12 @@ yarn-error.log*
 # typescript
 *.tsbuildinfo
 next-env.d.ts
+
+/generated/prisma
+
+# Local AI tool folders
+.agents/
+.claude/
+.windsurf/
+skills-lock.json
+!.env.example
