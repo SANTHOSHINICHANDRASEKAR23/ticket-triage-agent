@@ -1,0 +1,47 @@
+generator client {
+  provider = "prisma-client"
+  output   = "../generated/prisma"
+}
+
+datasource db {
+  provider = "postgresql"
+}
+
+enum TicketCategory {
+  Payment
+  Technical
+  Delivery
+  Account
+  Other
+}
+
+enum TicketPriority {
+  Low
+  Medium
+  High
+  Critical
+}
+
+enum TicketSentiment {
+  Positive
+  Neutral
+  Negative
+}
+
+model Ticket {
+  id                   String          @id @default(cuid())
+  ticketText           String          @db.VarChar(5000)
+  category             TicketCategory
+  priority             TicketPriority
+  sentiment            TicketSentiment
+  summary              String          @db.Text
+  suggestedResponse    String          @db.Text
+  confidenceScore      Int             @default(0)
+  classificationReason String          @default("Not available for historical tickets") @db.Text
+  createdAt            DateTime        @default(now()) @db.Timestamptz(3)
+  updatedAt            DateTime        @updatedAt @db.Timestamptz(3)
+
+  @@index([createdAt])
+  @@index([category, priority])
+  @@index([sentiment])
+}
