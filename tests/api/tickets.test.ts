@@ -7,14 +7,19 @@ import {
   vi,
 } from "vitest";
 
+const TEST_VISITOR_ID =
+  "11111111-1111-4111-8111-111111111111";
+
 const {
   countMock,
   findManyMock,
   transactionMock,
+  getVisitorIdMock,
 } = vi.hoisted(() => ({
   countMock: vi.fn(),
   findManyMock: vi.fn(),
   transactionMock: vi.fn(),
+  getVisitorIdMock: vi.fn(),
 }));
 
 vi.mock("@/lib/prisma", () => ({
@@ -25,6 +30,10 @@ vi.mock("@/lib/prisma", () => ({
     },
     $transaction: transactionMock,
   },
+}));
+
+vi.mock("@/lib/visitor", () => ({
+  getVisitorId: getVisitorIdMock,
 }));
 
 import { GET } from "@/app/api/tickets/route";
@@ -40,6 +49,8 @@ function makeRequest(query = "") {
 describe("GET /api/tickets - Ticket History", () => {
   beforeEach(() => {
     vi.clearAllMocks();
+
+    getVisitorIdMock.mockResolvedValue(TEST_VISITOR_ID);
 
     countMock.mockResolvedValue(0);
     findManyMock.mockResolvedValue([]);
@@ -112,6 +123,7 @@ describe("GET /api/tickets - Ticket History", () => {
       expect(findManyMock).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            visitorId: TEST_VISITOR_ID,
             category: "Payment",
           },
         })
@@ -119,6 +131,7 @@ describe("GET /api/tickets - Ticket History", () => {
 
       expect(countMock).toHaveBeenCalledWith({
         where: {
+          visitorId: TEST_VISITOR_ID,
           category: "Payment",
         },
       });
@@ -130,6 +143,7 @@ describe("GET /api/tickets - Ticket History", () => {
       expect(findManyMock).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            visitorId: TEST_VISITOR_ID,
             priority: "Critical",
           },
         })
@@ -144,6 +158,7 @@ describe("GET /api/tickets - Ticket History", () => {
       expect(findManyMock).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            visitorId: TEST_VISITOR_ID,
             category: "Payment",
             priority: "High",
           },
@@ -157,6 +172,7 @@ describe("GET /api/tickets - Ticket History", () => {
       expect(findManyMock).toHaveBeenCalledWith(
         expect.objectContaining({
           where: {
+            visitorId: TEST_VISITOR_ID,
             OR: [
               {
                 ticketText: {
@@ -250,11 +266,30 @@ describe("GET /api/tickets - Ticket History", () => {
 
       const body = await response.json();
 
+      expect(response.status).toBe(200);
       expect(body.count).toBe(2);
       expect(body.pagination.totalTickets).toBe(21);
       expect(body.pagination.totalPages).toBe(3);
       expect(body.pagination.hasNextPage).toBe(true);
       expect(body.pagination.hasPreviousPage).toBe(false);
+    });
+
+    it("always scopes database queries to the current visitor", async () => {
+      await GET(makeRequest());
+
+      expect(countMock).toHaveBeenCalledWith({
+        where: {
+          visitorId: TEST_VISITOR_ID,
+        },
+      });
+
+      expect(findManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            visitorId: TEST_VISITOR_ID,
+          },
+        })
+      );
     });
   });
 
@@ -387,6 +422,46 @@ describe("GET /api/tickets - Ticket History", () => {
         "newest",
         "oldest",
       ]);
+    });
+  });
+
+  describe("Visitor isolation", () => {
+    it("returns an empty history when no visitor cookie exists", async () => {
+      getVisitorIdMock.mockResolvedValue(null);
+
+      const response = await GET(makeRequest());
+      const body = await response.json();
+
+      expect(response.status).toBe(200);
+      expect(body.success).toBe(true);
+      expect(body.tickets).toEqual([]);
+      expect(body.count).toBe(0);
+      expect(countMock).not.toHaveBeenCalled();
+      expect(findManyMock).not.toHaveBeenCalled();
+      expect(transactionMock).not.toHaveBeenCalled();
+    });
+
+    it("only retrieves tickets belonging to the identified visitor", async () => {
+      const anotherVisitorId =
+        "22222222-2222-4222-8222-222222222222";
+
+      getVisitorIdMock.mockResolvedValue(anotherVisitorId);
+
+      await GET(makeRequest());
+
+      expect(countMock).toHaveBeenCalledWith({
+        where: {
+          visitorId: anotherVisitorId,
+        },
+      });
+
+      expect(findManyMock).toHaveBeenCalledWith(
+        expect.objectContaining({
+          where: {
+            visitorId: anotherVisitorId,
+          },
+        })
+      );
     });
   });
 

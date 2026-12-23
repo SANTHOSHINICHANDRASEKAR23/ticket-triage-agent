@@ -1,3 +1,4 @@
+
 generator client {
   provider = "prisma-client"
   output   = "../generated/prisma"
@@ -38,10 +39,12 @@ model Ticket {
   suggestedResponse    String          @db.Text
   confidenceScore      Int             @default(0)
   classificationReason String          @default("Not available for historical tickets") @db.Text
+  visitorId            String?         @db.VarChar(64)
   createdAt            DateTime        @default(now()) @db.Timestamptz(3)
   updatedAt            DateTime        @updatedAt @db.Timestamptz(3)
 
   @@index([createdAt])
   @@index([category, priority])
   @@index([sentiment])
+  @@index([visitorId, createdAt])
 }

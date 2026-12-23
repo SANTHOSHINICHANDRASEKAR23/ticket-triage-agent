@@ -5,6 +5,11 @@ import {
 } from "@/lib/gemini";
 
 import { prisma } from "@/lib/prisma";
+import { getOrCreateVisitorId } from "@/lib/visitor";
+import {
+  visitorRateLimit,
+  globalRateLimit,
+} from "@/lib/rate-limit";
 
 const categories = [
   "Payment",
@@ -61,6 +66,28 @@ function isTicketAnalysis(value: unknown): value is TicketAnalysis {
 
     typeof result.classificationReason === "string" &&
     result.classificationReason.trim().length > 0
+  );
+}
+
+function rateLimitResponse(reset: number) {
+  const retryAfterSeconds = Math.max(
+    1,
+    Math.ceil((reset - Date.now()) / 1000)
+  );
+
+  return Response.json(
+    {
+      success: false,
+      message:
+        "Too many requests right now. Please try again in a few minutes.",
+      retryAfterSeconds,
+    },
+    {
+      status: 429,
+      headers: {
+        "Retry-After": String(retryAfterSeconds),
+      },
+    }
   );
 }
 
@@ -158,6 +185,39 @@ export async function POST(request: Request) {
       );
     }
 
+    // Identify the anonymous visitor.
+    const visitorId = await getOrCreateVisitorId();
+
+    // Apply the per-visitor and global Redis rate limits.
+    let visitorLimit;
+    let globalLimit;
+
+    try {
+      visitorLimit = await visitorRateLimit.limit(visitorId);
+
+      if (!visitorLimit.success) {
+        return rateLimitResponse(visitorLimit.reset);
+      }
+
+      globalLimit = await globalRateLimit.limit("all");
+
+      if (!globalLimit.success) {
+        return rateLimitResponse(globalLimit.reset);
+      }
+    } catch (error) {
+      console.error("Redis rate limiter error:", error);
+
+      return Response.json(
+        {
+          success: false,
+          message:
+            "Ticket processing is temporarily unavailable. Please try again shortly.",
+        },
+        { status: 503 }
+      );
+    }
+
+    // Classify the ticket using Gemini.
     const result: unknown = await classifyTicket(trimmedTicket);
 
     if (!isTicketAnalysis(result)) {
@@ -172,8 +232,10 @@ export async function POST(request: Request) {
       );
     }
 
+    // Save the ticket with its anonymous visitor ID.
     const savedTicket = await prisma.ticket.create({
       data: {
+        visitorId,
         ticketText: trimmedTicket,
         category: result.category,
         priority: result.priority,

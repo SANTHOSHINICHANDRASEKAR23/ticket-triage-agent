@@ -1,5 +1,6 @@
 
 import { prisma } from "@/lib/prisma";
+import { getVisitorId } from "@/lib/visitor";
 
 const categories = [
   "Payment",
@@ -22,6 +23,34 @@ const MAX_SEARCH_LENGTH = 200;
 
 export async function GET(request: Request) {
   try {
+    const visitorId = await getVisitorId();
+
+    // A visitor without a valid cookie has no ticket history.
+    if (!visitorId) {
+      return Response.json({
+        success: true,
+        count: 0,
+
+        pagination: {
+          currentPage: 1,
+          pageSize: DEFAULT_PAGE_SIZE,
+          totalTickets: 0,
+          totalPages: 0,
+          hasNextPage: false,
+          hasPreviousPage: false,
+        },
+
+        filters: {
+          category: null,
+          priority: null,
+          search: null,
+          sort: "newest",
+        },
+
+        tickets: [],
+      });
+    }
+
     const { searchParams } = new URL(request.url);
 
     // Pagination
@@ -125,8 +154,9 @@ export async function GET(request: Request) {
       | (typeof priorities)[number]
       | undefined;
 
-    // Build database filters
+    // Always restrict database queries to the current visitor.
     const where = {
+      visitorId,
       ...(category ? { category } : {}),
       ...(priority ? { priority } : {}),
       ...(search
@@ -179,7 +209,6 @@ export async function GET(request: Request) {
 
     const totalPages = Math.ceil(totalTickets / pageSize);
 
-    // Successful response
     return Response.json({
       success: true,
       count: tickets.length,

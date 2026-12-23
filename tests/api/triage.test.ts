@@ -1,4 +1,4 @@
-
+﻿
 import {
   afterEach,
   beforeEach,
@@ -8,10 +8,22 @@ import {
   vi,
 } from "vitest";
 
-const { classifyTicketMock, prismaCreateMock } = vi.hoisted(() => ({
+const {
+  classifyTicketMock,
+  prismaCreateMock,
+  getOrCreateVisitorIdMock,
+  visitorLimitMock,
+  globalLimitMock,
+} = vi.hoisted(() => ({
   classifyTicketMock: vi.fn(),
   prismaCreateMock: vi.fn(),
+  getOrCreateVisitorIdMock: vi.fn(),
+  visitorLimitMock: vi.fn(),
+  globalLimitMock: vi.fn(),
 }));
+
+const TEST_VISITOR_ID =
+  "11111111-1111-4111-8111-111111111111";
 
 vi.mock("@/lib/gemini", () => ({
   classifyTicket: classifyTicketMock,
@@ -22,6 +34,19 @@ vi.mock("@/lib/prisma", () => ({
     ticket: {
       create: prismaCreateMock,
     },
+  },
+}));
+
+vi.mock("@/lib/visitor", () => ({
+  getOrCreateVisitorId: getOrCreateVisitorIdMock,
+}));
+
+vi.mock("@/lib/rate-limit", () => ({
+  visitorRateLimit: {
+    limit: visitorLimitMock,
+  },
+  globalRateLimit: {
+    limit: globalLimitMock,
   },
 }));
 
@@ -169,6 +194,7 @@ describe("POST /api/triage - request validation", () => {
     );
 
     expect(classifyTicketMock).not.toHaveBeenCalled();
+    expect(getOrCreateVisitorIdMock).not.toHaveBeenCalled();
   });
 });
 
@@ -203,12 +229,19 @@ describe("POST /api/triage - classification", () => {
         validAnalysis.classificationReason,
     });
 
+    expect(getOrCreateVisitorIdMock).toHaveBeenCalledOnce();
+    expect(visitorLimitMock).toHaveBeenCalledWith(
+      TEST_VISITOR_ID
+    );
+    expect(globalLimitMock).toHaveBeenCalledWith("all");
+
     expect(classifyTicketMock).toHaveBeenCalledWith(
       "I was charged twice for my order."
     );
 
     expect(prismaCreateMock).toHaveBeenCalledWith({
       data: {
+        visitorId: TEST_VISITOR_ID,
         ticketText: "I was charged twice for my order.",
         ...validAnalysis,
       },
@@ -327,8 +360,114 @@ describe("POST /api/triage - classification", () => {
   });
 });
 
+describe("POST /api/triage - visitor identification", () => {
+  it("uses the anonymous visitor ID when creating a ticket", async () => {
+    classifyTicketMock.mockResolvedValue(validAnalysis);
+    prismaCreateMock.mockResolvedValue(savedTicket);
+
+    await POST(
+      createRequest(
+        JSON.stringify({ ticket: "My payment failed." })
+      )
+    );
+
+    expect(getOrCreateVisitorIdMock).toHaveBeenCalledOnce();
+
+    expect(prismaCreateMock).toHaveBeenCalledWith(
+      expect.objectContaining({
+        data: expect.objectContaining({
+          visitorId: TEST_VISITOR_ID,
+        }),
+      })
+    );
+  });
+});
+
+describe("POST /api/triage - Redis rate limiting", () => {
+  it("rejects requests exceeding the visitor rate limit", async () => {
+    visitorLimitMock.mockResolvedValue({
+      success: false,
+      reset: Date.now() + 60_000,
+    });
+
+    const response = await POST(
+      createRequest(
+        JSON.stringify({ ticket: "My payment failed." })
+      )
+    );
+
+    const body = await getResponseBody(response);
+
+    expect(response.status).toBe(429);
+    expect(body.success).toBe(false);
+    expect(body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(response.headers.get("Retry-After")).not.toBeNull();
+
+    expect(globalLimitMock).not.toHaveBeenCalled();
+    expect(classifyTicketMock).not.toHaveBeenCalled();
+    expect(prismaCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("rejects requests exceeding the global rate limit", async () => {
+    globalLimitMock.mockResolvedValue({
+      success: false,
+      reset: Date.now() + 60_000,
+    });
+
+    const response = await POST(
+      createRequest(
+        JSON.stringify({ ticket: "My payment failed." })
+      )
+    );
+
+    const body = await getResponseBody(response);
+
+    expect(response.status).toBe(429);
+    expect(body.success).toBe(false);
+    expect(body.retryAfterSeconds).toBeGreaterThan(0);
+
+    expect(classifyTicketMock).not.toHaveBeenCalled();
+    expect(prismaCreateMock).not.toHaveBeenCalled();
+  });
+
+  it("returns 503 when Redis rate limiting fails", async () => {
+    visitorLimitMock.mockRejectedValue(
+      new Error("Redis connection failed")
+    );
+
+    const response = await POST(
+      createRequest(
+        JSON.stringify({ ticket: "My payment failed." })
+      )
+    );
+
+    const body = await getResponseBody(response);
+
+    expect(response.status).toBe(503);
+    expect(body.success).toBe(false);
+    expect(body.message).toBe(
+      "Ticket processing is temporarily unavailable. Please try again shortly."
+    );
+
+    expect(classifyTicketMock).not.toHaveBeenCalled();
+    expect(prismaCreateMock).not.toHaveBeenCalled();
+  });
+});
+
 beforeEach(() => {
   vi.resetAllMocks();
+
+  getOrCreateVisitorIdMock.mockResolvedValue(TEST_VISITOR_ID);
+
+  visitorLimitMock.mockResolvedValue({
+    success: true,
+    reset: Date.now() + 60_000,
+  });
+
+  globalLimitMock.mockResolvedValue({
+    success: true,
+    reset: Date.now() + 60_000,
+  });
 });
 
 afterEach(() => {
