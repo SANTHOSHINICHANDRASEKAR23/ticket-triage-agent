@@ -7,7 +7,10 @@ const globalForPrisma = globalThis as unknown as {
 };
 
 const adapter = new PrismaPg({
-  connectionString: process.env.DATABASE_URL!,
+  // Hosted databases provide a pooled URL for app traffic.
+  // Locally only DATABASE_URL exists, so it is the fallback.
+  connectionString:
+    process.env.DATABASE_URL_POOLED ?? process.env.DATABASE_URL!,
 });
 
 export const prisma =

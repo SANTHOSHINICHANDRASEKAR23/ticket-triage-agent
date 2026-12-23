@@ -8,7 +8,9 @@ import { prisma } from "@/lib/prisma";
 import { getOrCreateVisitorId } from "@/lib/visitor";
 import {
   visitorRateLimit,
+  ipRateLimit,
   globalRateLimit,
+  getClientIp,
 } from "@/lib/rate-limit";
 
 const categories = [
@@ -188,18 +190,23 @@ export async function POST(request: Request) {
     // Identify the anonymous visitor.
     const visitorId = await getOrCreateVisitorId();
 
-    // Apply the per-visitor and global Redis rate limits.
-    let visitorLimit;
-    let globalLimit;
-
+    // Apply the per-visitor, per-IP and global Redis rate limits.
+    // Checks run in order, so a blocked visitor or IP never uses up the
+    // shared global budget.
     try {
-      visitorLimit = await visitorRateLimit.limit(visitorId);
+      const visitorLimit = await visitorRateLimit.limit(visitorId);
 
       if (!visitorLimit.success) {
         return rateLimitResponse(visitorLimit.reset);
       }
 
-      globalLimit = await globalRateLimit.limit("all");
+      const ipLimit = await ipRateLimit.limit(getClientIp(request));
+
+      if (!ipLimit.success) {
+        return rateLimitResponse(ipLimit.reset);
+      }
+
+      const globalLimit = await globalRateLimit.limit("all");
 
       if (!globalLimit.success) {
         return rateLimitResponse(globalLimit.reset);

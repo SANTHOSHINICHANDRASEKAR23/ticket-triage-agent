@@ -37,7 +37,7 @@ export async function classifyTicket(
   ticket: string
 ): Promise<TicketAnalysis> {
   const response = await ai.models.generateContent({
-    model: "gemini-3.5-flash-lite",
+    model: process.env.GEMINI_MODEL ?? "gemini-3.5-flash-lite",
 
     contents: `
 Analyze the following customer support ticket.

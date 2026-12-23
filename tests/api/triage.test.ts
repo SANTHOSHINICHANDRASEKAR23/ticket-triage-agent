@@ -13,12 +13,14 @@ const {
   prismaCreateMock,
   getOrCreateVisitorIdMock,
   visitorLimitMock,
+  ipLimitMock,
   globalLimitMock,
 } = vi.hoisted(() => ({
   classifyTicketMock: vi.fn(),
   prismaCreateMock: vi.fn(),
   getOrCreateVisitorIdMock: vi.fn(),
   visitorLimitMock: vi.fn(),
+  ipLimitMock: vi.fn(),
   globalLimitMock: vi.fn(),
 }));
 
@@ -45,9 +47,13 @@ vi.mock("@/lib/rate-limit", () => ({
   visitorRateLimit: {
     limit: visitorLimitMock,
   },
+  ipRateLimit: {
+    limit: ipLimitMock,
+  },
   globalRateLimit: {
     limit: globalLimitMock,
   },
+  getClientIp: () => "203.0.113.10",
 }));
 
 import { GET, POST } from "@/app/api/triage/route";
@@ -408,6 +414,31 @@ describe("POST /api/triage - Redis rate limiting", () => {
     expect(prismaCreateMock).not.toHaveBeenCalled();
   });
 
+  it("rejects requests exceeding the IP rate limit", async () => {
+    ipLimitMock.mockResolvedValue({
+      success: false,
+      reset: Date.now() + 60_000,
+    });
+
+    const response = await POST(
+      createRequest(
+        JSON.stringify({ ticket: "My payment failed." })
+      )
+    );
+
+    const body = await getResponseBody(response);
+
+    expect(response.status).toBe(429);
+    expect(body.success).toBe(false);
+    expect(body.retryAfterSeconds).toBeGreaterThan(0);
+    expect(response.headers.get("Retry-After")).not.toBeNull();
+
+    expect(ipLimitMock).toHaveBeenCalledWith("203.0.113.10");
+    expect(globalLimitMock).not.toHaveBeenCalled();
+    expect(classifyTicketMock).not.toHaveBeenCalled();
+    expect(prismaCreateMock).not.toHaveBeenCalled();
+  });
+
   it("rejects requests exceeding the global rate limit", async () => {
     globalLimitMock.mockResolvedValue({
       success: false,
@@ -460,6 +491,11 @@ beforeEach(() => {
   getOrCreateVisitorIdMock.mockResolvedValue(TEST_VISITOR_ID);
 
   visitorLimitMock.mockResolvedValue({
+    success: true,
+    reset: Date.now() + 60_000,
+  });
+
+  ipLimitMock.mockResolvedValue({
     success: true,
     reset: Date.now() + 60_000,
   });
