@@ -22,7 +22,7 @@ jobs:
     # build never connects to a real service. No real secrets are used in CI.
     env:
       GEMINI_API_KEY: ci-placeholder
-      GEMINI_MODEL: ci-placeholder
+      GEMINI_MODEL: gemini-3.5-flash-lite
       UPSTASH_REDIS_REST_URL: https://example.invalid
       UPSTASH_REDIS_REST_TOKEN: ci-placeholder
       DATABASE_URL: postgresql://user:password@localhost:5432/triageai
